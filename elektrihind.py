@@ -118,23 +118,61 @@ PNG_ICON_BASE64 = (
 PNG_BYTES = base64.b64decode(PNG_ICON_BASE64)
 PNG_DATA_URI = f"data:image/png;base64,{PNG_ICON_BASE64}"
 
+CORS_HEADERS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, OPTIONS",
+    "Access-Control-Allow-Headers": "*",
+    "Cache-Control": "public, max-age=86400",
+}
+
+
+def _build_icons() -> list[Icon]:
+    """Koostab MCP serveri ikoonide nimekirja.
+
+    Kui teenus jookseb pilveplatvormil (Railway, Render) või keskkonnas on PUBLIC_URL,
+    lisatakse esimeseks absoluutne HTTPS URL, mida veebikliendid (Gemini CSP) eelistavad.
+    Tagavaraks lisatakse alati standardsed PNG ja SVG data-URI-d.
+    """
+    icons: list[Icon] = []
+
+    public_base = os.getenv("PUBLIC_URL")
+    if not public_base and os.getenv("RAILWAY_PUBLIC_DOMAIN"):
+        public_base = f"https://{os.getenv('RAILWAY_PUBLIC_DOMAIN').strip()}"
+    elif not public_base and os.getenv("RENDER_EXTERNAL_URL"):
+        public_base = os.getenv("RENDER_EXTERNAL_URL").strip().rstrip("/")
+
+    if public_base:
+        icons.append(
+            Icon(
+                src=f"{public_base}/icon.png",
+                mimeType="image/png",
+                sizes=["128x128"],
+            )
+        )
+
+    icons.append(
+        Icon(
+            src=PNG_DATA_URI,
+            mimeType="image/png",
+            sizes=["128x128"],
+        )
+    )
+    icons.append(
+        Icon(
+            src=SVG_DATA_URI,
+            mimeType="image/svg+xml",
+            sizes=["any"],
+        )
+    )
+    return icons
+
+
 # ==============================================================================
 # MCP SDK v2 SERVERI INITSIALISEERIMINE
 # ==============================================================================
 mcp = MCPServer(
     name="elektrihind",
-    icons=[
-        Icon(
-            src=PNG_DATA_URI,
-            mimeType="image/png",
-            sizes=["128x128"],
-        ),
-        Icon(
-            src=SVG_DATA_URI,
-            mimeType="image/svg+xml",
-            sizes=["any"],
-        ),
-    ],
+    icons=_build_icons(),
 )
 
 
@@ -447,16 +485,20 @@ async def find_cheapest_window(
 # ==============================================================================
 # KOHANDATUD MARSRUUDID (IKOON JA TERVISEKONTROLL)
 # ==============================================================================
-@mcp.custom_route("/icon.png", methods=["GET"])
-@mcp.custom_route("/favicon.ico", methods=["GET"])
-@mcp.custom_route("/apple-touch-icon.png", methods=["GET"])
+@mcp.custom_route("/icon.png", methods=["GET", "OPTIONS"])
+@mcp.custom_route("/favicon.ico", methods=["GET", "OPTIONS"])
+@mcp.custom_route("/apple-touch-icon.png", methods=["GET", "OPTIONS"])
 async def serve_icon_png(request: Request) -> Response:
-    return Response(content=PNG_BYTES, media_type="image/png")
+    if request.method == "OPTIONS":
+        return Response(headers=CORS_HEADERS)
+    return Response(content=PNG_BYTES, media_type="image/png", headers=CORS_HEADERS)
 
 
-@mcp.custom_route("/icon.svg", methods=["GET"])
+@mcp.custom_route("/icon.svg", methods=["GET", "OPTIONS"])
 async def serve_icon_svg(request: Request) -> Response:
-    return Response(content=SVG_ICON, media_type="image/svg+xml")
+    if request.method == "OPTIONS":
+        return Response(headers=CORS_HEADERS)
+    return Response(content=SVG_ICON, media_type="image/svg+xml", headers=CORS_HEADERS)
 
 
 @mcp.custom_route("/health", methods=["GET"])
