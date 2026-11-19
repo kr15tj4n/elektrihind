@@ -34,7 +34,8 @@ elektrihind/
 ├── requirements.txt    # Pythoni sõltuvused
 ├── railway.toml        # Railway ehitus- ja käivitusseaded
 ├── Procfile            # Alternatiivsete platvormide (Render/Heroku) käivituskäsk
-├── icon.svg            # Serveri logo/ikoon
+├── icon.svg            # Serveri logo/ikoon (SVG)
+├── icon.png            # Serveri logo/ikoon (PNG)
 ├── elektrihind.py      # MCP serveri täielik lähtekood
 └── README.md           # Lühike käivitus- ja ühendamisjuhend
 ```
@@ -105,11 +106,13 @@ Server (`name="elektrihind"`) peab registreerima järgmised kolm `@mcp.tool()` f
 ## 6. Ikoonid ja kohandatud HTTP marsruudid
 
 Et MCP kliendid kuvaksid serverile visuaalse ikooni nii protokolli metadata kui ka domeeni *favicon*'i kaudu:
-1. **Sisseehitatud SVG:** Hoia rohelise välgunoolega mustal taustal SVG-ikooni stringina otse koodis (ei sõltu välistest pildifailidest).
-2. **MCP Metadata:** Anna `MCPServer` konstruktorile ette `icons=[Icon(src=ICON_DATA_URI, mimeType="image/svg+xml", sizes=["any"])]`, kus `ICON_DATA_URI` on Base64-kodeeritud SVG.
+1. **Sisseehitatud PNG ja SVG:** Hoia rohelise välgunoolega mustal taustal ikoone (nii 128x128 PNG kui ka SVG) stringina otse koodis (ei sõltu välistest failidest).
+2. **MCP Metadata:** Anna `MCPServer` konstruktorile ette:
+   * `Icon(src=PNG_DATA_URI, mimeType="image/png", sizes=["128x128"])` (esmane valik veebiklientidele nagu Gemini ja Claude, mis ei kuva SVG data-URI-sid)
+   * `Icon(src=SVG_DATA_URI, mimeType="image/svg+xml", sizes=["any"])`
 3. **Kohandatud HTTP marsruudid (`@mcp.custom_route`):**
-   * `GET /favicon.ico` -> tagastab `Response(content=SVG_ICON, media_type="image/svg+xml")`
-   * `GET /apple-touch-icon.png` -> tagastab sama SVG vastuse
+   * `GET /icon.png`, `GET /favicon.ico`, `GET /apple-touch-icon.png` -> tagastavad `Response(content=PNG_BYTES, media_type="image/png")`
+   * `GET /icon.svg` -> tagastab `Response(content=SVG_ICON, media_type="image/svg+xml")`
    * `GET /health` -> tagastab `JSONResponse({"status": "ok", "service": "elektrihind"})`
 
 ---

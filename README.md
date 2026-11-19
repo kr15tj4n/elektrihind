@@ -39,7 +39,7 @@ Avalik MCP (*Model Context Protocol*) server, mis vahendab Eesti (`EE`) Nord Poo
 
 Projekt sisaldab valmis `railway.toml` seadistusfaili, mis määrab Railpack ehitaja, käivituskäsu ja `/health` tervisekontrolli automaatselt.
 
-1. Laadi projekti failid (`elektrihind.py`, `requirements.txt`, `railway.toml`, `Procfile`, `icon.svg`, `AGENTS.md`, `README.md`) GitHubi repositooriumisse nimega `elektrihind`.
+1. Laadi projekti failid (`elektrihind.py`, `requirements.txt`, `railway.toml`, `Procfile`, `icon.png`, `icon.svg`, `AGENTS.md`, `README.md`) GitHubi repositooriumisse nimega `elektrihind`.
 2. Ava [Railway](https://railway.com/) ja vali oma projektis **+ New -> GitHub Repo** (või loo uus projekt).
 3. Vali repositoorium — Railway tuvastab `railway.toml` faili ja käivitab teenuse automaatselt ilma käsitsi seadistamiseta.
 4. Ava teenuse vaates **Settings -> Networking -> Public Networking** ja klõpsa **Generate Domain**.

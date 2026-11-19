@@ -53,16 +53,62 @@ class EleringAPIError(Exception):
 
 
 # ==============================================================================
-# SISSEEHITATUD SVG IKOON (roheline välgunool mustal taustal)
+# SISSEEHITATUD IKOONID (roheline välgunool mustal taustal)
 # ==============================================================================
+# 1. Vektorformaat (SVG)
 SVG_ICON = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <rect width="64" height="64" rx="14" fill="#000000"/>
   <path d="M36 10L16 36h14l-2 18 20-26H34l2-18z" fill="#22C55E"/>
 </svg>"""
 
-ICON_DATA_URI = (
+SVG_DATA_URI = (
     "data:image/svg+xml;base64," + base64.b64encode(SVG_ICON.encode("utf-8")).decode("ascii")
 )
+
+# 2. Rasterformaat (PNG, 128x128 supersampled) - maksimaalne ühilduvus (sh Gemini / Claude kliendid)
+PNG_ICON_BASE64 = (
+    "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"
+)
+PNG_BYTES = base64.b64decode(PNG_ICON_BASE64)
+PNG_DATA_URI = f"data:image/png;base64,{PNG_ICON_BASE64}"
 
 # ==============================================================================
 # MCP SDK v2 SERVERI INITSIALISEERIMINE
@@ -71,10 +117,15 @@ mcp = MCPServer(
     name="elektrihind",
     icons=[
         Icon(
-            src=ICON_DATA_URI,
+            src=PNG_DATA_URI,
+            mimeType="image/png",
+            sizes=["128x128"],
+        ),
+        Icon(
+            src=SVG_DATA_URI,
             mimeType="image/svg+xml",
             sizes=["any"],
-        )
+        ),
     ],
 )
 
@@ -388,9 +439,15 @@ async def find_cheapest_window(
 # ==============================================================================
 # KOHANDATUD MARSRUUDID (IKOON JA TERVISEKONTROLL)
 # ==============================================================================
+@mcp.custom_route("/icon.png", methods=["GET"])
 @mcp.custom_route("/favicon.ico", methods=["GET"])
 @mcp.custom_route("/apple-touch-icon.png", methods=["GET"])
-async def serve_favicon(request: Request) -> Response:
+async def serve_icon_png(request: Request) -> Response:
+    return Response(content=PNG_BYTES, media_type="image/png")
+
+
+@mcp.custom_route("/icon.svg", methods=["GET"])
+async def serve_icon_svg(request: Request) -> Response:
     return Response(content=SVG_ICON, media_type="image/svg+xml")
 
 
