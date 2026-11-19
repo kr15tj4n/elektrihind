@@ -1,7 +1,10 @@
+import asyncio
 import base64
+import math
 import os
 import time
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -17,10 +20,31 @@ TALLINN_TZ = ZoneInfo("Europe/Tallinn")
 PRICE_API_BASE_URL = "https://dashboard.elering.ee/api/nps/price"
 DEFAULT_VAT_RATE = 0.24  # 24% käibemaks Eestis
 
-# Mälupuhver elektrihindade API päringutele (TTL 15 min)
-_PRICE_CACHE: dict[str, tuple[float, list[dict]]] = {}
+# Mälupuhvrid (ajavahemikud 15 min, hetkehind 60 s)
+_PRICE_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 CACHE_TTL_SECONDS = 900
 MAX_CACHE_ENTRIES = 200
+
+_CURRENT_PRICE_CACHE: tuple[float, dict[str, Any]] | None = None
+CURRENT_CACHE_TTL_SECONDS = 60
+
+# Ühine HTTP klient taaskasutatavate ühenduste jaoks
+_HTTP_CLIENT: httpx.AsyncClient | None = None
+
+
+def _get_http_client() -> httpx.AsyncClient:
+    """Tagastab ühise httpx.AsyncClient eksemplari (ühenduste taaskasutus jooksva event loopi sees)."""
+    global _HTTP_CLIENT
+    try:
+        current_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        current_loop = None
+
+    client_loop = getattr(_HTTP_CLIENT, "_event_loop", None) if _HTTP_CLIENT is not None else None
+    if _HTTP_CLIENT is None or _HTTP_CLIENT.is_closed or client_loop != current_loop:
+        _HTTP_CLIENT = httpx.AsyncClient(timeout=10.0)
+        _HTTP_CLIENT._event_loop = current_loop  # type: ignore
+    return _HTTP_CLIENT
 
 
 class EleringAPIError(Exception):
@@ -62,26 +86,29 @@ def _clean_cache(now: float) -> None:
     """Eemaldab mälupuhvrist aegunud kirjed, vältides mäluleket pikaajalisel tööl."""
     expired_keys = [k for k, (cached_at, _) in _PRICE_CACHE.items() if now - cached_at >= CACHE_TTL_SECONDS]
     for k in expired_keys:
-        del _PRICE_CACHE[k]
+        _PRICE_CACHE.pop(k, None)
 
     if len(_PRICE_CACHE) > MAX_CACHE_ENTRIES:
-        # Kustutame vanimad kirjed, et puhver ei kasvaks piiramatult
         sorted_keys = sorted(_PRICE_CACHE.keys(), key=lambda k: _PRICE_CACHE[k][0])
         for k in sorted_keys[: len(_PRICE_CACHE) - 100]:
-            del _PRICE_CACHE[k]
+            _PRICE_CACHE.pop(k, None)
 
 
 def _eur_mwh_to_cents_kwh(
     eur_mwh: float,
     vat_rate: float = DEFAULT_VAT_RATE,
     extra_cents_kwh: float = 0.0,
-) -> float:
-    """Teisendab EUR/MWh -> senti/kWh, lisab käibemaksu ja valikulise lisatasu samas käibemaksurežiimis."""
-    base_cents = (eur_mwh / 10.0) * (1.0 + vat_rate)
-    return round(base_cents + extra_cents_kwh, 2)
+) -> tuple[float, float]:
+    """Teisendab EUR/MWh -> senti/kWh ja tagastab (base_cents, total_cents).
+
+    Lisatasu (extra_cents_kwh) liidetakse samas käibemaksurežiimis nagu vat_rate.
+    """
+    base_cents = round((eur_mwh / 10.0) * (1.0 + vat_rate), 2)
+    total_cents = round(base_cents + extra_cents_kwh, 2)
+    return base_cents, total_cents
 
 
-async def _fetch_prices_for_range(start_dt: datetime, end_dt: datetime) -> list[dict]:
+async def _fetch_prices_for_range(start_dt: datetime, end_dt: datetime) -> list[dict[str, Any]]:
     """Pärib API-st Eesti (EE) elektrihinnad antud UTC ajavahemikus koos veakäsitluse ja puhvriga."""
     start_iso = start_dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
     end_iso = end_dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.999Z")
@@ -91,18 +118,16 @@ async def _fetch_prices_for_range(start_dt: datetime, end_dt: datetime) -> list[
     _clean_cache(now)
 
     if cache_key in _PRICE_CACHE:
-        cached_at, cached_data = _PRICE_CACHE[cache_key]
-        if now - cached_at < CACHE_TTL_SECONDS:
-            return cached_data
+        return _PRICE_CACHE[cache_key][1]
 
+    client = _get_http_client()
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(
-                PRICE_API_BASE_URL,
-                params={"start": start_iso, "end": end_iso},
-            )
-            resp.raise_for_status()
-            payload = resp.json()
+        resp = await client.get(
+            PRICE_API_BASE_URL,
+            params={"start": start_iso, "end": end_iso},
+        )
+        resp.raise_for_status()
+        payload = resp.json()
     except httpx.TimeoutException:
         raise EleringAPIError("Päring Eleringi hinnaandmete serverile aegus (timeout).")
     except httpx.HTTPStatusError as exc:
@@ -113,21 +138,23 @@ async def _fetch_prices_for_range(start_dt: datetime, end_dt: datetime) -> list[
         raise EleringAPIError(f"Ootamatu viga andmete pärimisel: {exc}")
 
     ee_prices = payload.get("data", {}).get("ee", [])
-    _PRICE_CACHE[cache_key] = (now, ee_prices)
+    # Puhverdame ainult siis, kui andmeid reaalselt leiti (väldib tühja vastuse 15 min lukustamist enne kella 14:00)
+    if ee_prices:
+        _PRICE_CACHE[cache_key] = (now, ee_prices)
     return ee_prices
 
 
 def _format_slot(
-    item: dict,
+    item: dict[str, Any],
     vat_rate: float = DEFAULT_VAT_RATE,
     extra_cents_kwh: float = 0.0,
-) -> dict:
+) -> dict[str, Any]:
     """Vormindab ühe ajapunkti loetavaks struktuuriks Eesti ajas."""
     dt_local = datetime.fromtimestamp(item["timestamp"], tz=TALLINN_TZ)
     eur_mwh = float(item["price"])
-    base_cents = round((eur_mwh / 10.0) * (1.0 + vat_rate), 2)
-    total_cents = round(base_cents + extra_cents_kwh, 2)
+    base_cents, total_cents = _eur_mwh_to_cents_kwh(eur_mwh, vat_rate, extra_cents_kwh)
     return {
+        "timestamp": item["timestamp"],
         "time": dt_local.strftime("%Y-%m-%d %H:%M"),
         "hour_label": dt_local.strftime("%H:%M"),
         "eur_mwh_net": round(eur_mwh, 2),
@@ -143,7 +170,7 @@ def _format_slot(
 async def get_current_electricity_price(
     include_vat: bool = True,
     margin_and_grid_cents: float = 0.0,
-) -> dict:
+) -> dict[str, Any]:
     """Tagastab hetkel Eestis kehtiva Nord Pool elektri börsihinna.
 
     Args:
@@ -151,25 +178,37 @@ async def get_current_electricity_price(
         margin_and_grid_cents: Valikuline elektrimüüja marginaal + võrgutasu (senti/kWh) samas
             käibemaksurežiimis nagu 'include_vat' (kui True, siis koos KM-ga; kui False, siis ilma KM-ta).
     """
-    vat = DEFAULT_VAT_RATE if include_vat else 0.0
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+    global _CURRENT_PRICE_CACHE
+    now = time.time()
+
+    # Kontrollime lühiajalist hetkehinna puhvrit (60 s)
+    data: list[dict[str, Any]] = []
+    if _CURRENT_PRICE_CACHE is not None and now - _CURRENT_PRICE_CACHE[0] < CURRENT_CACHE_TTL_SECONDS:
+        data = [_CURRENT_PRICE_CACHE[1]]
+    else:
+        client = _get_http_client()
+        try:
             resp = await client.get(f"{PRICE_API_BASE_URL}/EE/current")
             resp.raise_for_status()
             data = resp.json().get("data", [])
-    except httpx.TimeoutException:
-        return {"error": "Päring Eleringi hetkehinna serverile aegus (timeout)."}
-    except httpx.HTTPStatusError as exc:
-        return {"error": f"Eleringi API tagastas veakoodi: {exc.response.status_code}."}
-    except httpx.RequestError as exc:
-        return {"error": f"Eleringi API-ga ei õnnestunud ühendust luua: {exc}."}
-    except Exception as exc:
-        return {"error": f"Ootamatu viga hetkehinna pärimisel: {exc}"}
+            if data:
+                _CURRENT_PRICE_CACHE = (now, data[0])
+        except httpx.TimeoutException:
+            return {"error": "Päring Eleringi hetkehinna serverile aegus (timeout)."}
+        except httpx.HTTPStatusError as exc:
+            return {"error": f"Eleringi API tagastas veakoodi: {exc.response.status_code}."}
+        except httpx.RequestError as exc:
+            return {"error": f"Eleringi API-ga ei õnnestunud ühendust luua: {exc}."}
+        except Exception as exc:
+            return {"error": f"Ootamatu viga hetkehinna pärimisel: {exc}"}
 
     if not data:
         return {"error": "Hetke elektrihinda ei õnnestunud andmeallikast kätte saada."}
 
+    vat = DEFAULT_VAT_RATE if include_vat else 0.0
     current = _format_slot(data[0], vat_rate=vat, extra_cents_kwh=margin_and_grid_cents)
+    # Eemaldame sisemise timestampi avalikust vastusest
+    current.pop("timestamp", None)
     return {
         "region": "EE",
         "vat_included": include_vat,
@@ -183,7 +222,7 @@ async def get_daily_electricity_prices(
     day: str = "today",
     include_vat: bool = True,
     margin_and_grid_cents: float = 0.0,
-) -> dict:
+) -> dict[str, Any]:
     """Tagastab Eesti elektri börsihinnad terveks päevaks (tänane, homne või kindel kuupäev).
 
     NB! Homse päeva hinnad avaldatakse tavaliselt pärast kella 14:00 Eesti aja järgi.
@@ -195,7 +234,7 @@ async def get_daily_electricity_prices(
             käibemaksurežiimis nagu 'include_vat' (kui True, siis koos KM-ga; kui False, siis ilma KM-ta).
     """
     now_local = datetime.now(TALLINN_TZ)
-    day_clean = day.strip().lower()
+    day_clean = str(day).strip().lower()
     if day_clean == "today":
         target_date = now_local.date()
     elif day_clean == "tomorrow":
@@ -208,8 +247,9 @@ async def get_daily_electricity_prices(
                 "error": f"Vigane kuupäeva formaat: '{day}'. Kasuta väärtust 'today', 'tomorrow' või formaati 'YYYY-MM-DD' (nt '2026-11-19')."
             }
 
-    start_local = datetime(target_date.year, target_date.month, target_date.day, 0, 0, tzinfo=TALLINN_TZ)
-    end_local = start_local + timedelta(days=1) - timedelta(seconds=1)
+    # Fikseerime seinaaja 00:00:00 ja 23:59:59 (hoiab ära suve/talveaja 23h/25h üleminekuvead)
+    start_local = datetime(target_date.year, target_date.month, target_date.day, 0, 0, 0, tzinfo=TALLINN_TZ)
+    end_local = datetime(target_date.year, target_date.month, target_date.day, 23, 59, 59, tzinfo=TALLINN_TZ)
 
     try:
         raw_items = await _fetch_prices_for_range(start_local, end_local)
@@ -225,6 +265,9 @@ async def get_daily_electricity_prices(
 
     vat = DEFAULT_VAT_RATE if include_vat else 0.0
     slots = [_format_slot(item, vat_rate=vat, extra_cents_kwh=margin_and_grid_cents) for item in raw_items]
+    for s in slots:
+        s.pop("timestamp", None)
+
     prices_total = [s["cents_kwh_total"] for s in slots]
     prices_base = [s["cents_kwh_base"] for s in slots]
 
@@ -252,7 +295,7 @@ async def find_cheapest_window(
     contiguous: bool = True,
     include_vat: bool = True,
     margin_and_grid_cents: float = 0.0,
-) -> dict:
+) -> dict[str, Any]:
     """Leiab eelseisvast ajavahemikust kõige odavama tarbimisakna (nt pesumasina, boileri või elektriauto jaoks).
 
     Args:
@@ -264,15 +307,15 @@ async def find_cheapest_window(
         margin_and_grid_cents: Valikuline marginaal + võrgutasu (senti/kWh) samas
             käibemaksurežiimis nagu 'include_vat' (kui True, siis koos KM-ga; kui False, siis ilma KM-ta).
     """
-    if duration_hours <= 0:
-        return {"error": "duration_hours peab olema suurem kui 0."}
-    if lookahead_hours <= 0:
-        return {"error": "lookahead_hours peab olema suurem kui 0."}
+    if math.isnan(duration_hours) or math.isinf(duration_hours) or duration_hours <= 0:
+        return {"error": "duration_hours peab olema positiivne lõplik arv."}
+    if math.isnan(lookahead_hours) or math.isinf(lookahead_hours) or lookahead_hours <= 0:
+        return {"error": "lookahead_hours peab olema positiivne lõplik arv."}
 
     now_local = datetime.now(TALLINN_TZ)
-    minute_floor = (now_local.minute // 15) * 15
-    search_start = now_local.replace(minute=minute_floor, second=0, microsecond=0)
-    search_end = search_start + timedelta(hours=min(lookahead_hours, 36))
+    # Pärime Eleringist alati alates jooksva täistunni algusest, et mitte kaotada tunnipõhiseid kirjeid
+    search_start = now_local.replace(minute=0, second=0, microsecond=0)
+    search_end = search_start + timedelta(hours=min(int(lookahead_hours), 36))
 
     try:
         raw_items = await _fetch_prices_for_range(search_start, search_end)
@@ -288,17 +331,22 @@ async def find_cheapest_window(
     slots_needed = max(1, round(duration_hours / step_hours))
 
     vat = DEFAULT_VAT_RATE if include_vat else 0.0
-    slots = [_format_slot(item, vat_rate=vat, extra_cents_kwh=margin_and_grid_cents) for item in raw_items]
+    all_slots = [_format_slot(item, vat_rate=vat, extra_cents_kwh=margin_and_grid_cents) for item in raw_items]
+
+    # Filtreerime välja ainult need slotid, mille kehtivusaeg pole veel täielikult möödas
+    # (sloti lõpp = sloti timestamp + step_seconds)
+    now_ts = now_local.timestamp()
+    slots = [s for s in all_slots if s["timestamp"] + step_seconds > now_ts]
 
     if len(slots) < slots_needed:
         return {
-            "error": f"Avaldatud andmeid on ainult {round(len(slots) * step_hours, 2)} tunniks, "
+            "error": f"Avaldatud tulevikuandmeid on ainult {round(len(slots) * step_hours, 2)} tunniks, "
                      f"küsitud akna pikkus on {duration_hours} tundi."
         }
 
     if contiguous:
         best_avg = float("inf")
-        best_slice = []
+        best_slice: list[dict[str, Any]] = []
         for i in range(len(slots) - slots_needed + 1):
             window = slots[i : i + slots_needed]
             avg_price = sum(s["cents_kwh_total"] for s in window) / slots_needed
@@ -306,28 +354,34 @@ async def find_cheapest_window(
                 best_avg = avg_price
                 best_slice = window
 
-        end_dt = datetime.strptime(best_slice[-1]["time"], "%Y-%m-%d %H:%M") + timedelta(seconds=step_seconds)
-        avg_base = sum(s["cents_kwh_base"] for s in best_slice) / slots_needed
+        # Arvutame akna lõpu otse viimase sloti timestampist
+        end_ts = best_slice[-1]["timestamp"] + step_seconds
+        end_dt = datetime.fromtimestamp(end_ts, tz=TALLINN_TZ)
+
+        cleaned_slice = [{k: v for k, v in s.items() if k != "timestamp"} for s in best_slice]
+        avg_base = sum(s["cents_kwh_base"] for s in cleaned_slice) / slots_needed
         return {
             "mode": "contiguous",
             "requested_hours": duration_hours,
-            "best_window_start": best_slice[0]["time"],
+            "best_window_start": cleaned_slice[0]["time"],
             "best_window_end": end_dt.strftime("%Y-%m-%d %H:%M"),
             "average_cents_kwh": round(best_avg, 2),
             "average_base_cents_kwh": round(avg_base, 2),
-            "slots": best_slice,
+            "slots": cleaned_slice,
         }
     else:
         cheapest_slots = sorted(slots, key=lambda x: x["cents_kwh_total"])[:slots_needed]
-        cheapest_slots.sort(key=lambda x: x["time"])
-        avg_price = sum(s["cents_kwh_total"] for s in cheapest_slots) / slots_needed
-        avg_base = sum(s["cents_kwh_base"] for s in cheapest_slots) / slots_needed
+        cheapest_slots.sort(key=lambda x: x["timestamp"])
+
+        cleaned_slots = [{k: v for k, v in s.items() if k != "timestamp"} for s in cheapest_slots]
+        avg_price = sum(s["cents_kwh_total"] for s in cleaned_slots) / slots_needed
+        avg_base = sum(s["cents_kwh_base"] for s in cleaned_slots) / slots_needed
         return {
             "mode": "non_contiguous",
             "requested_hours": duration_hours,
             "average_cents_kwh": round(avg_price, 2),
             "average_base_cents_kwh": round(avg_base, 2),
-            "recommended_slots": cheapest_slots,
+            "recommended_slots": cleaned_slots,
         }
 
 
@@ -349,6 +403,6 @@ if __name__ == "__main__":
     mcp.run(
         transport="streamable-http",
         host=os.getenv("HOST", "0.0.0.0"),
-        port=int(os.getenv("PORT", "8000")),
+        port=int(os.getenv("PORT") or "8000"),
         stateless_http=True,
     )

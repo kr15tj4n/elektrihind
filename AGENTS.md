@@ -22,6 +22,7 @@
 mcp[cli]>=2.0.0
 httpx>=0.27.0
 tzdata>=2024.1
+starlette>=0.35.0
 ```
 
 ---
