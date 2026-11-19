@@ -1,6 +1,12 @@
-# elektrihind — Remote MCP Server
+<p align="center">
+  <img src="icon.png" width="96" height="96" alt="elektrihind logo" />
+</p>
 
-Avalik MCP (*Model Context Protocol*) server, mis vahendab Eesti (`EE`) Nord Pooli elektri börsihindu. Server töötab üle **Streamable HTTP** transpordi, teisendab ajad Eesti ajavööndisse (`Europe/Tallinn`) ning arvutab käibemaksuga (`24%`) ja valikulise võrgutasuga lõpphinna (`senti/kWh`).
+<h1 align="center">elektrihind — Remote MCP Server</h1>
+
+<p align="center">
+  Avalik kaug-MCP (<em>Model Context Protocol</em>) server, mis vahendab Eesti (<code>EE</code>) Nord Pooli elektri börsihindu. Server töötab üle <strong>Streamable HTTP</strong> transpordi, teisendab ajad Eesti ajavööndisse (<code>Europe/Tallinn</code>) ning arvutab käibemaksuga (<code>24%</code>) ja valikulise võrgutasuga lõpphinna (<code>senti/kWh</code>).
+</p>
 
 ---
 
@@ -39,7 +45,7 @@ Avalik MCP (*Model Context Protocol*) server, mis vahendab Eesti (`EE`) Nord Poo
 
 Projekt sisaldab valmis `railway.toml` seadistusfaili, mis määrab Railpack ehitaja, käivituskäsu ja `/health` tervisekontrolli automaatselt.
 
-1. Laadi projekti failid (`elektrihind.py`, `requirements.txt`, `railway.toml`, `Procfile`, `icon.png`, `icon.svg`, `AGENTS.md`, `README.md`) GitHubi repositooriumisse nimega `elektrihind`.
+1. Laadi projekti failid (`elektrihind.py`, `requirements.txt`, `railway.toml`, `Procfile`, `icon.png`, `AGENTS.md`, `README.md`) GitHubi repositooriumisse nimega `elektrihind`.
 2. Ava [Railway](https://railway.com/) ja vali oma projektis **+ New -> GitHub Repo** (või loo uus projekt).
 3. Vali repositoorium — Railway tuvastab `railway.toml` faili ja käivitab teenuse automaatselt ilma käsitsi seadistamiseta.
 4. Ava teenuse vaates **Settings -> Networking -> Public Networking** ja klõpsa **Generate Domain**.

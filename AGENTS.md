@@ -34,7 +34,6 @@ elektrihind/
 ├── requirements.txt    # Pythoni sõltuvused
 ├── railway.toml        # Railway ehitus- ja käivitusseaded
 ├── Procfile            # Alternatiivsete platvormide (Render/Heroku) käivituskäsk
-├── icon.svg            # Serveri logo/ikoon (SVG)
 ├── icon.png            # Serveri logo/ikoon (PNG)
 ├── elektrihind.py      # MCP serveri täielik lähtekood
 └── README.md           # Lühike käivitus- ja ühendamisjuhend
