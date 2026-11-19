@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 from mcp.server.mcpserver import MCPServer
-from mcp.types import Icon
+from mcp.types import Icon, ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
@@ -19,6 +19,14 @@ from starlette.responses import JSONResponse, Response
 TALLINN_TZ = ZoneInfo("Europe/Tallinn")
 PRICE_API_BASE_URL = "https://dashboard.elering.ee/api/nps/price"
 DEFAULT_VAT_RATE = 0.24  # 24% käibemaks Eestis
+
+# MCP tööriistade turva- ja käitumisannotatsioonid (read-only infopäringud ilma kinnitusnõudeta)
+READ_ONLY_ANNOTATIONS = ToolAnnotations(
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=True,
+)
 
 # Mälupuhvrid (ajavahemikud 15 min, hetkehind 60 s)
 _PRICE_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
@@ -217,7 +225,7 @@ def _format_slot(
 # ==============================================================================
 # MCP TÖÖRIISTAD
 # ==============================================================================
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
 async def get_current_electricity_price(
     include_vat: bool = True,
     margin_and_grid_cents: float = 0.0,
@@ -268,7 +276,7 @@ async def get_current_electricity_price(
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
 async def get_daily_electricity_prices(
     day: str = "today",
     include_vat: bool = True,
@@ -339,7 +347,7 @@ async def get_daily_electricity_prices(
     }
 
 
-@mcp.tool()
+@mcp.tool(annotations=READ_ONLY_ANNOTATIONS)
 async def find_cheapest_window(
     duration_hours: float = 2.0,
     lookahead_hours: int = 24,

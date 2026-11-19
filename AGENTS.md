@@ -72,7 +72,7 @@ elektrihind/
 
 ## 5. MCP tööriistade spetsifikatsioon
 
-Server (`name="elektrihind"`) peab registreerima järgmised kolm `@mcp.tool()` funktsiooni:
+Server (`name="elektrihind"`) peab registreerima järgmised kolm `@mcp.tool()` funktsiooni. Kõikidele tööriistadele määratakse `annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=True)`, et AI-kliendid (Gemini, Claude) mõistaksid päringute ohutust ega küsiks kasutajalt iga kord kinnitust.
 
 ### 1. `get_current_electricity_price`
 * **Parameetrid:**
